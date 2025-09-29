@@ -1,0 +1,719 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI Math Tutor</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    
+    <style>
+        :root {
+            --font-main: 'Poppins', sans-serif;
+            --font-mono: 'Space Mono', monospace;
+            --font-ui: 'Inter', sans-serif;
+            
+            --bg-start: #020617;
+            --bg-end: #0f172a;
+            --card-bg: rgba(15, 23, 42, 0.6);
+            --glass-border: rgba(255, 255, 255, 0.1);
+            
+            --primary-start: #22d3ee;
+            --primary-end: #10b981;
+            --primary-hover-start: #67e8f9;
+            --primary-hover-end: #34d399;
+            
+            --text-primary: #f8fafc;
+            --text-secondary: #94a3b8;
+            --text-tertiary: #64748b;
+            
+            --border-color: rgba(34, 211, 238, 0.2);
+            --input-bg: rgba(15, 23, 42, 0.5);
+            --input-focus-shadow: rgba(34, 211, 238, 0.3);
+            
+            --correct-color: #34d399;
+            --incorrect-color: #f87171;
+            --warning-color: #f59e0b;
+            
+            --correct-bg: rgba(16, 185, 129, 0.2);
+            --incorrect-bg: rgba(239, 68, 68, 0.2);
+            --warning-bg: rgba(245, 158, 11, 0.2);
+            
+            --accent-green: #22c55e;
+            --accent-red: #ef4444;
+        }
+        
+        body {
+            font-family: var(--font-main);
+            background: linear-gradient(135deg, var(--bg-start), var(--bg-end));
+            color: var(--text-primary);
+            overflow: hidden;
+            transition: background 0.5s ease;
+        }
+
+        .fade-in {
+            animation: fadeIn 0.6s cubic-bezier(0.390, 0.575, 0.565, 1.000) forwards;
+        }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(20px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        @keyframes correct-pulse {
+            0% { box-shadow: 0 0 0 0 var(--correct-color); }
+            70% { box-shadow: 0 0 0 10px rgba(16, 185, 129, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+        }
+
+        @keyframes incorrect-shake {
+            0%, 100% { transform: translateX(0); }
+            10%, 30%, 50%, 70%, 90% { transform: translateX(-5px); }
+            20%, 40%, 60%, 80% { transform: translateX(5px); }
+        }
+
+        .correct-animation { animation: correct-pulse 1s; }
+        .incorrect-animation { animation: incorrect-shake 0.5s; }
+        
+        /* Styles from HomeView.tsx */
+        .active-difficulty {
+            background: linear-gradient(90deg, var(--primary-start), var(--primary-end));
+            color: white;
+            box-shadow: 0 4px 12px -3px color-mix(in srgb, var(--primary-end) 60%, transparent);
+            transform: scale(1.05);
+        }
+
+        /* Styles from Exercise.tsx */
+        .custom-input {
+            background-color: var(--input-bg);
+            border: 2px solid var(--border-color);
+            transition: border-color 0.3s, box-shadow 0.3s;
+            color: var(--text-primary);
+            width: 100%;
+            padding: 0.75rem;
+            text-align: center;
+            border-radius: 0.5rem;
+            font-size: 1.125rem;
+        }
+        .custom-input:focus {
+            outline: none;
+            border-color: var(--primary-start);
+            box-shadow: 0 0 0 4px var(--input-focus-shadow);
+        }
+
+    </style>
+<script type="importmap">
+{
+  "imports": {
+    "react": "https://aistudiocdn.com/react@^19.1.1",
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.1.1/",
+    "react/": "https://aistudiocdn.com/react@^19.1.1/",
+    "@google/genai": "https://aistudiocdn.com/@google/genai@^1.21.0"
+  }
+}
+</script>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="module">
+        import React, { useState, useEffect, useCallback, createContext, useContext, useRef } from 'react';
+        import ReactDOM from 'react-dom/client';
+        import { GoogleGenAI } from "@google/genai";
+
+        // === START: CONSTANTS ===
+        const NAV_ITEMS = [
+            { id: 'home', labelKey: 'nav_home', icon: 'home' },
+            { id: 'esercizi', labelKey: 'nav_arithmetic', icon: 'calculator' },
+            { id: 'espressioni', labelKey: 'nav_expressions', icon: 'parentheses' },
+            { id: 'proporzioni', labelKey: 'nav_proportions', icon: 'ratio' },
+            { id: 'sistemi', labelKey: 'nav_systems', icon: 'braces' },
+        ];
+
+        const THEMES = {
+            cyberpunk: {
+                id: 'cyberpunk', name: 'Cyberpunk',
+                vars: {
+                    '--font-main': "'Poppins', sans-serif",
+                    '--bg-start': '#020617', '--bg-end': '#0f172a',
+                    '--card-bg': 'rgba(15, 23, 42, 0.6)', '--glass-border': 'rgba(255, 255, 255, 0.1)',
+                    '--primary-start': '#22d3ee', '--primary-end': '#10b981',
+                    '--primary-hover-start': '#67e8f9', '--primary-hover-end': '#34d399',
+                    '--text-primary': '#f8fafc', '--text-secondary': '#94a3b8', '--text-tertiary': '#64748b',
+                    '--border-color': 'rgba(34, 211, 238, 0.2)', '--input-bg': 'rgba(15, 23, 42, 0.5)',
+                    '--input-focus-shadow': 'rgba(34, 211, 238, 0.3)',
+                    '--correct-color': '#34d399', '--incorrect-color': '#f87171', '--warning-color': '#f59e0b',
+                    '--correct-bg': 'rgba(16, 185, 129, 0.2)', '--incorrect-bg': 'rgba(239, 68, 68, 0.2)', '--warning-bg': 'rgba(245, 158, 11, 0.2)',
+                }
+            },
+            light: {
+                id: 'light', name: 'Light',
+                vars: {
+                    '--font-main': "'Inter', sans-serif",
+                    '--bg-start': '#f1f5f9', '--bg-end': '#e2e8f0',
+                    '--card-bg': 'rgba(255, 255, 255, 0.7)', '--glass-border': 'rgba(0, 0, 0, 0.1)',
+                    '--primary-start': '#0ea5e9', '--primary-end': '#14b8a6',
+                    '--primary-hover-start': '#38bdf8', '--primary-hover-end': '#2dd4bf',
+                    '--text-primary': '#0f172a', '--text-secondary': '#475569', '--text-tertiary': '#94a3b8',
+                    '--border-color': '#cbd5e1', '--input-bg': '#f8fafc',
+                    '--input-focus-shadow': 'rgba(14, 165, 233, 0.3)',
+                    '--correct-color': '#16a34a', '--incorrect-color': '#dc2626', '--warning-color': '#d97706',
+                    '--correct-bg': '#dcfce7', '--incorrect-bg': '#fee2e2', '--warning-bg': '#fef3c7',
+                }
+            },
+            forest: {
+                id: 'forest', name: 'Forest',
+                vars: {
+                    '--font-main': "'Poppins', sans-serif",
+                    '--bg-start': '#1a2e26', '--bg-end': '#0f1c16',
+                    '--card-bg': 'rgba(13, 33, 25, 0.6)', '--glass-border': 'rgba(132, 204, 22, 0.2)',
+                    '--primary-start': '#84cc16', '--primary-end': '#4d7c0f',
+                    '--primary-hover-start': '#a3e635', '--primary-hover-end': '#65a30d',
+                    '--text-primary': '#f0fdf4', '--text-secondary': '#a3a3a3', '--text-tertiary': '#737373',
+                    '--border-color': '#84cc16', '--input-bg': 'rgba(26, 46, 38, 0.7)',
+                    '--input-focus-shadow': 'rgba(132, 204, 22, 0.4)',
+                    '--correct-color': '#a3e635', '--incorrect-color': '#fca5a5', '--warning-color': '#fcd34d',
+                    '--correct-bg': 'rgba(132, 204, 22, 0.2)', '--incorrect-bg': 'rgba(252, 165, 165, 0.2)', '--warning-bg': 'rgba(252, 211, 77, 0.2)',
+                }
+            },
+        };
+
+        const TRANSLATIONS = {
+            'it': {
+                title: 'Tutor Matematico AI',
+                header_title: 'Tutor Matematico', header_subtitle: 'Impara divertendoti!',
+                nav_home: 'Home', nav_arithmetic: 'Aritmetica', nav_expressions: 'Espressioni', nav_proportions: 'Proporzioni', nav_systems: 'Sistemi',
+                home_welcome: 'Benvenuto!', home_intro: 'Migliora le tue competenze matematiche in modo interattivo. Scegli un argomento e imposta la difficoltà per iniziare.',
+                home_difficulty_label: 'Seleziona il tuo livello:',
+                difficulty_easy: 'Facile', difficulty_medium: 'Medio', difficulty_hard: 'Difficile',
+                change_theme: 'Cambia Tema', select_theme: 'Seleziona un Tema',
+                arithmetic_title: 'Aritmetica', arithmetic_subtitle: 'Metti alla prova le tue abilità di calcolo.',
+                expressions_title: 'Espressioni', expressions_subtitle: 'Risolvi calcoli con più operazioni.',
+                proportions_title: 'Proporzioni', proportions_subtitle: 'Trova il termine incognito.',
+                systems_title: 'Sistemi di Equazioni', systems_subtitle: 'Trova le soluzioni che soddisfano più equazioni.',
+                arithmetic_exercise_label: 'Calcola il risultato:', arithmetic_answer_placeholder: 'La tua risposta',
+                expressions_exercise_label: 'Risolvi l\'espressione:', expressions_answer_placeholder: 'La tua risposta',
+                proportions_exercise_label: 'Trova il valore di x:', proportions_answer_placeholder: 'Valore di x',
+                systems_answer_x_placeholder: 'Valore di x', systems_answer_y_placeholder: 'Valore di y',
+                systems_exercise_label: 'Risolvi il sistema:',
+                button_check: 'Verifica', button_new: 'Nuovo Esercizio', button_hint: 'Spiegazione',
+                feedback_correct: 'Corretto! Ottimo lavoro! 🎉', feedback_incorrect: (solution) => `Sbagliato. La risposta corretta è ${solution}.`,
+                feedback_warning_empty: 'Per favore, inserisci una risposta.',
+                stats_total_score: 'Punteggio:', stats_exercises_done: 'Esercizi:', stats_correct_percentage: 'Correttezza:',
+                explanation_loading: 'Caricamento della spiegazione...', explanation_error: 'Impossibile caricare la spiegazione.',
+                footer_credits: 'Creato da David Miron.',
+            },
+            'en': {
+                title: 'AI Math Tutor',
+                header_title: 'Math Tutor', header_subtitle: 'Learn while having fun!',
+                nav_home: 'Home', nav_arithmetic: 'Arithmetic', nav_expressions: 'Expressions', nav_proportions: 'Proportions', nav_systems: 'Systems',
+                home_welcome: 'Welcome!', home_intro: 'Improve your math skills interactively. Choose a topic and set the difficulty to start.',
+                home_difficulty_label: 'Select your level:',
+                difficulty_easy: 'Easy', difficulty_medium: 'Medium', difficulty_hard: 'Hard',
+                change_theme: 'Change Theme', select_theme: 'Select a Theme',
+                arithmetic_title: 'Arithmetic', arithmetic_subtitle: 'Test your calculation skills.',
+                expressions_title: 'Expressions', expressions_subtitle: 'Solve calculations with multiple operations.',
+                proportions_title: 'Proportions', proportions_subtitle: 'Find the unknown term.',
+                systems_title: 'Systems of Equations', systems_subtitle: 'Find solutions for multiple equations.',
+                arithmetic_exercise_label: 'Calculate the result:', arithmetic_answer_placeholder: 'Your answer',
+                expressions_exercise_label: 'Solve the expression:', expressions_answer_placeholder: 'Your answer',
+                proportions_exercise_label: 'Find the value of x:', proportions_answer_placeholder: 'Value of x',
+                systems_answer_x_placeholder: 'Value of x', systems_answer_y_placeholder: 'Value of y',
+                systems_exercise_label: 'Solve the system:',
+                button_check: 'Check', button_new: 'New Exercise', button_hint: 'Explanation',
+                feedback_correct: 'Correct! Great job! 🎉', feedback_incorrect: (solution) => `Incorrect. The correct answer is ${solution}.`,
+                feedback_warning_empty: 'Please enter an answer.',
+                stats_total_score: 'Score:', stats_exercises_done: 'Exercises:', stats_correct_percentage: 'Correctness:',
+                explanation_loading: 'Getting explanation...', explanation_error: 'Could not load explanation.',
+                footer_credits: 'Made by David Miron.',
+            }
+        };
+        // === END: CONSTANTS ===
+
+        // === START: EXERCISE SERVICE ===
+        const randomInt = (min, max) => Math.floor(Math.random() * (max - min + 1)) + min;
+        const getFactors = (num) => {
+            const factors = new Set();
+            for (let i = 1; i <= Math.sqrt(num); i++) {
+                if (num % i === 0) {
+                    factors.add(i);
+                    factors.add(num / i);
+                }
+            }
+            return Array.from(factors).sort((a, b) => a - b);
+        };
+        const EXERCISE_GENERATORS = {
+            esercizi: {
+                titleKey: 'arithmetic_title', subtitleKey: 'arithmetic_subtitle', labelKey: 'arithmetic_exercise_label', placeholderKey: 'arithmetic_answer_placeholder',
+                generate: (difficulty) => {
+                    const ranges = { facile: [1, 10], medio: [2, 25], difficile: [5, 50] };
+                    const ops = { facile: ['+', '-'], medio: ['+', '-', '*'], difficile: ['+', '-', '*', '/'] };
+                    const op = ops[difficulty][randomInt(0, ops[difficulty].length - 1)];
+                    const range = ranges[difficulty];
+                    let a, b, solution;
+                    switch (op) {
+                        case '+': a = randomInt(range[0], range[1]); b = randomInt(range[0], range[1]); solution = a + b; break;
+                        case '-': a = randomInt(range[0], range[1]); b = randomInt(range[0], a); solution = a - b; break;
+                        case '*': a = randomInt(range[0], Math.floor(range[1] / 2)); b = randomInt(range[0], Math.floor(range[1] / 2)); solution = a * b; break;
+                        case '/': b = randomInt(range[0] + 1, Math.floor(range[1] / 2)); a = b * randomInt(2, 5); solution = a / b; break;
+                        default: a=0; b=0; solution = 0;
+                    }
+                    return { problem: `${a} ${op} ${b}`, solution };
+                }
+            },
+            espressioni: {
+                titleKey: 'expressions_title', subtitleKey: 'expressions_subtitle', labelKey: 'expressions_exercise_label', placeholderKey: 'expressions_answer_placeholder',
+                generate: (difficulty) => {
+                    const settings = { facile: { range: [1, 10], terms: 3 }, medio: { range: [2, 15], terms: 4 }, difficile: { range: [2, 20], terms: 5 } };
+                    const { range, terms } = settings[difficulty];
+                    let expression, solution;
+                    while (true) {
+                        const ops = ['+', '-', '*'];
+                        let currentExpression = `${randomInt(range[0], range[1])}`;
+                        for (let i = 1; i < terms; i++) {
+                            const op = ops[randomInt(0, ops.length - 1)];
+                            let num = randomInt(range[0], range[1]);
+                            if (op === '*' && difficulty !== 'facile') { currentExpression = `(${currentExpression}) ${op} ${num}`; } 
+                            else { currentExpression = `${currentExpression} ${op} ${num}`; }
+                        }
+                        try {
+                            const tempSolution = eval(currentExpression.replace(/--/g, '+'));
+                            if (Number.isInteger(tempSolution) && Math.abs(tempSolution) < 1000) { expression = currentExpression; solution = tempSolution; break; }
+                        } catch(e) {}
+                    }
+                    return { problem: expression, solution };
+                }
+            },
+            proporzioni: {
+                titleKey: 'proportions_title', subtitleKey: 'proportions_subtitle', labelKey: 'proportions_exercise_label', placeholderKey: 'proportions_answer_placeholder',
+                generate: (difficulty) => {
+                    const ranges = { facile: [1, 10], medio: [2, 20], difficile: [5, 30] };
+                    const range = ranges[difficulty];
+                    const b = randomInt(range[0], range[1]);
+                    const c = randomInt(range[0], range[1]);
+                    const product = b * c;
+                    const factors = getFactors(product);
+                    const a = factors[randomInt(0, factors.length - 1)];
+                    const x = product / a;
+                    const pos = randomInt(0, 3);
+                    let problem, solution;
+                    if (pos === 0) { problem = `x : ${b} = ${c} : ${a}`; solution = x; }
+                    else if (pos === 1) { problem = `${b} : x = ${c} : ${a}`; solution = x; }
+                    else if (pos === 2) { problem = `${b} : ${c} = x : ${a}`; solution = x; }
+                    else { problem = `${b} : ${c} = ${a} : x`; solution = x; }
+                    return { problem, solution };
+                }
+            },
+            sistemi: {
+                titleKey: 'systems_title', subtitleKey: 'systems_subtitle', labelKey: 'systems_exercise_label', placeholderKey: ['systems_answer_x_placeholder', 'systems_answer_y_placeholder'], isMultiInput: true,
+                generate: (difficulty) => {
+                    const settings = { facile: { range: [-5, 5], coeff: [1, 2] }, medio: { range: [-10, 10], coeff: [1, 5] }, difficile: { range: [-15, 15], coeff: [-5, 5] } };
+                    const { range, coeff } = settings[difficulty];
+                    let x = 0, y = 0;
+                    while (x === 0) x = randomInt(range[0], range[1]);
+                    while (y === 0) y = randomInt(range[0], range[1]);
+                    const genCoeff = () => { let c=0; while(c===0) c=randomInt(coeff[0], coeff[1]); return c; };
+                    let a1=genCoeff(), b1=genCoeff(), a2=genCoeff(), b2=genCoeff();
+                    if ((a1*b2) - (a2*b1) === 0) return EXERCISE_GENERATORS.sistemi.generate(difficulty);
+                    const c1 = a1 * x + b1 * y;
+                    const c2 = a2 * x + b2 * y;
+                    const formatEq = (a, b, c) => {
+                        let eq = `${a === 1 ? '' : a === -1 ? '-' : a}x `;
+                        eq += `${b > 0 ? '+ ' : '- '}${Math.abs(b) === 1 ? '' : Math.abs(b)}y = ${c}`;
+                        return eq.replace('+ -', '- ');
+                    };
+                    return { problem: `${formatEq(a1, b1, c1)}<br>${formatEq(a2, b2, c2)}`, solution: { x, y } };
+                }
+            }
+        };
+        // === END: EXERCISE SERVICE ===
+
+        // === START: GEMINI SERVICE ===
+        const API_KEY = process.env.API_KEY;
+        let ai;
+        try {
+            if (!API_KEY) {
+                console.warn("API_KEY environment variable not set. AI API calls will fail.");
+            }
+            ai = new GoogleGenAI({ apiKey: API_KEY });
+        } catch(e) {
+            console.error("Could not initialize GoogleGenAI. AI features will be disabled.", e);
+        }
+
+        async function getExplanation(exercise) {
+            if (!API_KEY || !ai) {
+                return "AI Service is not configured. Please ensure the API_KEY environment variable is set.";
+            }
+            const { problem, solution } = exercise;
+            const solutionText = typeof solution === 'object' ? `x=${solution.x}, y=${solution.y}` : `${solution}`;
+            const prompt = `
+                Provide a simple, step-by-step explanation for how to solve the following math problem.
+                The target audience is a middle school student.
+                Explain the method and logic, not just the calculation.
+                Keep the explanation concise and easy to understand.
+                Problem: "${problem.replace(/<br>/g, ' and ')}"
+                Correct Answer: ${solutionText}
+                Explanation:
+            `;
+            try {
+                const response = await ai.models.generateContent({
+                    model: 'gemini-2.5-flash',
+                    contents: prompt,
+                });
+                return response.text;
+            } catch (error) {
+                console.error("AI API Error:", error);
+                throw new Error("Failed to fetch explanation from the AI service.");
+            }
+        }
+        // === END: GEMINI SERVICE ===
+        
+        // === START: APP CONTEXT ===
+        const AppContext = createContext(null);
+        const useAppContext = () => {
+            const context = useContext(AppContext);
+            if (!context) throw new Error("useAppContext must be used within an AppProvider");
+            return context;
+        };
+        // === END: APP CONTEXT ===
+
+        // === START: COMPONENTS ===
+        const DynamicBackground = () => {
+            const mountRef = useRef(null);
+            useEffect(() => {
+                if (!mountRef.current || typeof THREE === 'undefined') return;
+                const scene = new THREE.Scene();
+                const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+                camera.position.z = 5;
+                const renderer = new THREE.WebGLRenderer({ canvas: mountRef.current, antialias: true, alpha: true });
+                renderer.setSize(window.innerWidth, window.innerHeight);
+                renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                const particleCount = 5000;
+                const positions = new Float32Array(particleCount * 3);
+                for (let i = 0; i < particleCount * 3; i++) {
+                    positions[i] = (Math.random() - 0.5) * 10;
+                }
+                const particlesGeometry = new THREE.BufferGeometry();
+                particlesGeometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+                const primaryStartColor = getComputedStyle(document.documentElement).getPropertyValue('--primary-start').trim();
+                const particlesMaterial = new THREE.PointsMaterial({ size: 0.005, color: new THREE.Color(primaryStartColor || '#22d3ee'), });
+                const particles = new THREE.Points(particlesGeometry, particlesMaterial);
+                scene.add(particles);
+                const mouse = new THREE.Vector2();
+                const handleMouseMove = (event) => {
+                    mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+                    mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+                };
+                window.addEventListener('mousemove', handleMouseMove);
+                const clock = new THREE.Clock();
+                const animate = () => {
+                    const elapsedTime = clock.getElapsedTime();
+                    particles.rotation.y = -elapsedTime * 0.05;
+                    camera.position.x += (mouse.x * 0.5 - camera.position.x) * 0.02;
+                    camera.position.y += (-mouse.y * 0.5 - camera.position.y) * 0.02;
+                    camera.lookAt(scene.position);
+                    renderer.render(scene, camera);
+                    requestAnimationFrame(animate);
+                };
+                animate();
+                const handleResize = () => {
+                    camera.aspect = window.innerWidth / window.innerHeight;
+                    camera.updateProjectionMatrix();
+                    renderer.setSize(window.innerWidth, window.innerHeight);
+                    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+                };
+                window.addEventListener('resize', handleResize);
+                return () => {
+                    window.removeEventListener('mousemove', handleMouseMove);
+                    window.removeEventListener('resize', handleResize);
+                };
+            }, []);
+            return React.createElement('canvas', { ref: mountRef, className: "fixed top-0 left-0 w-full h-full z-0" });
+        };
+        
+        const ThemeSelector = ({ onClose }) => {
+            const { theme, setTheme, t } = useAppContext();
+            return (
+                React.createElement('div', { className: "fixed inset-0 bg-black/60 backdrop-blur-sm z-40 flex items-center justify-center p-4 fade-in", onClick: onClose },
+                    React.createElement('div', { className: "bg-[color:var(--card-bg)] border border-[color:var(--glass-border)] rounded-2xl w-full max-w-2xl p-6 shadow-2xl", onClick: e => e.stopPropagation() },
+                        React.createElement('div', { className: "flex justify-between items-center mb-6" },
+                            React.createElement('h2', { className: "text-2xl font-bold" }, t('select_theme')),
+                            React.createElement('button', { onClick: onClose, className: "text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] transition-colors" }, React.createElement('i', { 'data-lucide': "x", className: "w-6 h-6" }))
+                        ),
+                        React.createElement('div', { className: "grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4" },
+                            Object.values(THEMES).map(themeOption => (
+                                React.createElement('div', { key: themeOption.id, onClick: () => setTheme(themeOption) },
+                                    React.createElement('div', { className: `cursor-pointer rounded-lg p-2 border-2 transition-all ${theme.id === themeOption.id ? 'border-[color:var(--primary-start)]' : 'border-transparent hover:border-white/30'}` },
+                                        React.createElement('div', { className: "h-24 w-full rounded", style: { background: `linear-gradient(135deg, ${themeOption.vars['--bg-start']}, ${themeOption.vars['--bg-end']})`, border: `1px solid ${themeOption.vars['--glass-border']}` } },
+                                            React.createElement('div', { className: "p-4 flex flex-col justify-between h-full" },
+                                                React.createElement('div', { className: "flex items-center gap-2" },
+                                                    React.createElement('div', { className: "w-6 h-3 rounded-sm", style: { background: themeOption.vars['--primary-start'] } }),
+                                                    React.createElement('div', { className: "w-6 h-3 rounded-sm", style: { background: themeOption.vars['--primary-end'] } })
+                                                ),
+                                                React.createElement('div', null,
+                                                    React.createElement('p', { className: "text-sm font-semibold", style: { color: themeOption.vars['--text-primary'] } }, "Aa"),
+                                                    React.createElement('p', { className: "text-xs", style: { color: themeOption.vars['--text-secondary'] } }, "Lorem ipsum")
+                                                )
+                                            )
+                                        ),
+                                        React.createElement('p', { className: "text-center mt-2 font-semibold text-sm text-[color:var(--text-primary)]" }, themeOption.name)
+                                    )
+                                )
+                            ))
+                        )
+                    )
+                )
+            );
+        };
+        
+        const Exercise = ({ exerciseType }) => {
+            const { difficulty, updateStats, t } = useAppContext();
+            const [exercise, setExercise] = useState(null);
+            const [userAnswer, setUserAnswer] = useState('');
+            const [userAnswerY, setUserAnswerY] = useState('');
+            const [feedback, setFeedback] = useState(null);
+            const [explanation, setExplanation] = useState('');
+            const [isExplanationLoading, setIsExplanationLoading] = useState(false);
+            const [showExplanation, setShowExplanation] = useState(false);
+            const [animation, setAnimation] = useState(null);
+            const generator = React.useMemo(() => EXERCISE_GENERATORS[exerciseType], [exerciseType]);
+            const generateNewExercise = useCallback(() => {
+                setExercise(generator.generate(difficulty));
+                setUserAnswer(''); setUserAnswerY(''); setFeedback(null); setExplanation(''); setShowExplanation(false);
+            }, [difficulty, generator]);
+            useEffect(() => { generateNewExercise(); }, [generateNewExercise]);
+            const handleCheck = () => {
+                if (!exercise) return;
+                const isMulti = generator.isMultiInput;
+                if ((!isMulti && userAnswer.trim() === '') || (isMulti && (userAnswer.trim() === '' || userAnswerY.trim() === ''))) {
+                    setFeedback({ type: 'warning', message: t('feedback_warning_empty') }); return;
+                }
+                let isCorrect = false;
+                if (isMulti && typeof exercise.solution === 'object') { isCorrect = parseFloat(userAnswer) === exercise.solution.x && parseFloat(userAnswerY) === exercise.solution.y; }
+                else { isCorrect = parseFloat(userAnswer) === exercise.solution; }
+                updateStats(isCorrect);
+                setAnimation(isCorrect ? 'correct' : 'incorrect');
+                setTimeout(() => setAnimation(null), isCorrect ? 1000 : 500);
+                if (isCorrect) { setFeedback({ type: 'correct', message: t('feedback_correct') }); }
+                else { const solutionText = typeof exercise.solution === 'object' ? `x=${exercise.solution.x}, y=${exercise.solution.y}` : `${exercise.solution}`; setFeedback({ type: 'incorrect', message: t('feedback_incorrect', solutionText) }); }
+            };
+            const handleHint = async () => {
+                if (showExplanation) { setShowExplanation(false); return; }
+                if (explanation) { setShowExplanation(true); return; }
+                if (!exercise) return;
+                setIsExplanationLoading(true); setShowExplanation(true);
+                try { const result = await getExplanation(exercise); setExplanation(result); }
+                catch (error) { console.error("Error getting explanation:", error); setExplanation(t('explanation_error')); }
+                finally { setIsExplanationLoading(false); }
+            };
+            if (!exercise) return React.createElement('div', { className: "text-center" }, t('loading'));
+            const feedbackClasses = { correct: 'bg-[color:var(--correct-bg)] text-[color:var(--correct-color)]', incorrect: 'bg-[color:var(--incorrect-bg)] text-[color:var(--incorrect-color)]', warning: 'bg-[color:var(--warning-bg)] text-[color:var(--warning-color)]' };
+            return (
+                React.createElement('div', { className: "max-w-2xl mx-auto flex flex-col justify-center h-full" },
+                    React.createElement('div', { className: "bg-black/20 rounded-xl p-4 sm:p-6 border border-white/10" },
+                        React.createElement('div', { className: "text-center mb-5" },
+                            React.createElement('p', { className: "text-lg font-medium text-[color:var(--text-secondary)] mb-2" }, t(generator.labelKey)),
+                            React.createElement('div', { className: `text-2xl sm:text-3xl font-bold text-[color:var(--text-primary)] p-4 bg-black/20 rounded-lg shadow-inner ${animation === 'correct' ? 'correct-animation' : ''} ${animation === 'incorrect' ? 'incorrect-animation' : ''}`, dangerouslySetInnerHTML: { __html: exercise.problem } })
+                        ),
+                        React.createElement('div', { className: "flex flex-col sm:flex-row items-center gap-4 mb-4" },
+                            generator.isMultiInput && Array.isArray(generator.placeholderKey) ?
+                                React.createElement(React.Fragment, null,
+                                    React.createElement('input', { type: "number", value: userAnswer, onChange: e => setUserAnswer(e.target.value), placeholder: t(generator.placeholderKey[0]), className: "custom-input" }),
+                                    React.createElement('input', { type: "number", value: userAnswerY, onChange: e => setUserAnswerY(e.target.value), placeholder: t(generator.placeholderKey[1]), className: "custom-input" })
+                                ) :
+                                React.createElement('input', { type: "number", value: userAnswer, onChange: e => setUserAnswer(e.target.value), onKeyDown: e => e.key === 'Enter' && handleCheck(), placeholder: t(generator.placeholderKey), className: "custom-input" })
+                        ),
+                        React.createElement('button', { onClick: handleCheck, className: "w-full bg-gradient-to-r from-[color:var(--primary-start)] to-[color:var(--primary-end)] text-white font-bold py-3 px-6 rounded-xl shadow-lg hover:from-[color:var(--primary-hover-start)] hover:to-[color:var(--primary-hover-end)] transition-all duration-300 transform hover:scale-105" }, t('button_check')),
+                        React.createElement('div', { className: "flex justify-center gap-4 mt-4" },
+                            React.createElement('button', { onClick: generateNewExercise, className: "w-auto bg-white/10 text-[color:var(--text-secondary)] font-medium py-2 px-5 rounded-full hover:bg-white/20 transition-colors duration-200" }, t('button_new')),
+                            React.createElement('button', { onClick: handleHint, className: "w-auto bg-amber-500/80 text-white font-medium py-2 px-5 rounded-full hover:bg-amber-500 transition-colors duration-200" }, t('button_hint'))
+                        ),
+                        feedback && React.createElement('div', { className: `mt-5 p-4 rounded-lg text-center font-bold text-base transition-all duration-300 ${feedbackClasses[feedback.type]}` }, feedback.message),
+                        showExplanation && React.createElement('div', { className: "mt-4 p-4 rounded-lg bg-black/20 border border-white/10 text-[color:var(--text-secondary)]" },
+                            isExplanationLoading ? t('explanation_loading') : React.createElement('p', { className: "whitespace-pre-wrap" }, explanation)
+                        )
+                    )
+                )
+            );
+        };
+        
+        const HomeView = ({ setView }) => {
+            const { difficulty, setDifficulty, language, setLanguage, t } = useAppContext();
+            useEffect(() => { if (typeof window.lucide !== 'undefined') { window.lucide.createIcons(); } }, []);
+            return (
+                React.createElement('div', { className: "h-full flex flex-col justify-center items-center text-center fade-in" },
+                    React.createElement('div', { className: "max-w-2xl" },
+                        React.createElement('i', { 'data-lucide': "atom", className: "mx-auto mb-6 text-[color:var(--primary-start)]", style: { width: '80px', height: '80px' } }),
+                        React.createElement('h2', { className: "text-3xl sm:text-4xl font-bold mb-4" }, t('home_welcome')),
+                        React.createElement('p', { className: "text-base sm:text-lg text-[color:var(--text-secondary)] mb-8" }, t('home_intro')),
+                        React.createElement('div', { className: "bg-black/20 p-4 sm:p-6 rounded-xl border border-white/10 mb-4" },
+                            React.createElement('p', { className: "text-md font-semibold text-[color:var(--text-primary)] mb-3" }, t('home_difficulty_label')),
+                            React.createElement('div', { className: "flex flex-col sm:flex-row justify-center gap-2 p-1 bg-black/30 rounded-full" },
+                                (['facile', 'medio', 'difficile']).map(level => (
+                                    React.createElement('button', { key: level, onClick: () => setDifficulty(level), className: `flex-1 px-4 py-2 rounded-full font-medium transition-all duration-300 ${difficulty === level ? 'active-difficulty' : 'hover:bg-white/10'}` },
+                                        t(`difficulty_${level === 'facile' ? 'easy' : level === 'medio' ? 'medium' : 'hard'}`)
+                                    )
+                                ))
+                            )
+                        ),
+                        React.createElement('div', { className: "mt-4 max-w-xs mx-auto" },
+                            React.createElement('select', { id: "language-selector", value: language, onChange: (e) => setLanguage(e.target.value), className: "w-full rounded-lg px-3 py-2 bg-black/30 border-2 border-white/10 text-[color:var(--text-primary)] focus:outline-none focus:border-[color:var(--primary-start)] transition" },
+                                React.createElement('option', { value: "it" }, "Italiano"),
+                                React.createElement('option', { value: "en" }, "English")
+                            )
+                        )
+                    )
+                )
+            );
+        };
+
+        const ExerciseView = ({ exerciseType }) => {
+            const { t } = useAppContext();
+            const generator = EXERCISE_GENERATORS[exerciseType];
+            return (
+                React.createElement('div', { className: "fade-in" },
+                    React.createElement('div', { className: "mb-6 sm:mb-8 text-center lg:text-left" },
+                        React.createElement('h2', { className: "text-2xl sm:text-3xl font-bold" }, t(generator.titleKey)),
+                        React.createElement('p', { className: "text-[color:var(--text-secondary)] mt-1" }, t(generator.subtitleKey))
+                    ),
+                    React.createElement(Exercise, { exerciseType: exerciseType })
+                )
+            );
+        };
+        // === END: COMPONENTS ===
+        
+        // === START: MAIN APP COMPONENT ===
+        const Sidebar = ({ currentView, setView, setIsThemeSelectorOpen }) => {
+            const { t, stats } = useAppContext();
+            const percentage = stats.exercisesDone > 0 ? Math.round((stats.correctAnswers / stats.exercisesDone) * 100) : 0;
+            return (
+                React.createElement('aside', { className: "hidden lg:flex w-full lg:w-72 bg-[color:var(--card-bg)] backdrop-blur-xl border border-[color:var(--glass-border)] rounded-2xl p-6 flex-col flex-shrink-0" },
+                    React.createElement('div', { className: "text-left mb-8" },
+                        React.createElement('h1', { className: "text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-[color:var(--primary-start)] to-[color:var(--primary-end)]", style: { fontFamily: 'var(--font-ui)' } }, t('header_title')),
+                        React.createElement('p', { className: "text-sm text-[color:var(--text-secondary)]" }, t('header_subtitle'))
+                    ),
+                    React.createElement('nav', { className: "flex flex-col gap-2 mb-8" }, NAV_ITEMS.map(item => React.createElement(NavButton, { key: item.id, item: item, currentView: currentView, setView: setView }))),
+                    React.createElement('div', { className: "bg-black/20 p-4 rounded-xl border border-white/10 mb-4" },
+                        React.createElement('div', { className: "space-y-1 text-sm text-[color:var(--text-secondary)]" },
+                            React.createElement(StatRow, { label: t('stats_total_score'), value: stats.totalScore }),
+                            React.createElement(StatRow, { label: t('stats_exercises_done'), value: stats.exercisesDone }),
+                            React.createElement(StatRow, { label: t('stats_correct_percentage'), value: `${percentage}%` })
+                        )
+                    ),
+                    React.createElement('div', { className: "mt-auto space-y-4" },
+                        React.createElement('button', { onClick: () => setIsThemeSelectorOpen(true), className: "w-full text-center py-2 px-4 rounded-lg bg-black/20 hover:bg-black/40 transition-colors text-[color:var(--text-secondary)] font-semibold border border-white/10 flex items-center justify-center gap-2" },
+                            React.createElement('i', { 'data-lucide': "paintbrush" }), ` ${t('change_theme')}`
+                        ),
+                        React.createElement('p', { className: "text-xs text-center text-[color:var(--text-tertiary)]" }, t('footer_credits'))
+                    )
+                )
+            );
+        };
+        const StatRow = ({ label, value }) => (React.createElement('p', { className: "flex justify-between" }, React.createElement('span', null, label), React.createElement('span', { className: "font-bold text-[color:var(--text-primary)]" }, value)));
+        const BottomNav = ({ currentView, setView, setIsThemeSelectorOpen }) => (
+            React.createElement('nav', { className: "lg:hidden fixed bottom-0 left-0 right-0 p-2 z-50" },
+                React.createElement('div', { className: "flex justify-around items-center bg-[color:var(--card-bg)] backdrop-blur-xl border-t border-[color:var(--glass-border)] rounded-t-2xl shadow-2xl h-16" },
+                    NAV_ITEMS.map(item => React.createElement(NavButton, { key: item.id, item: item, currentView: currentView, setView: setView, isMobile: true })),
+                    React.createElement('button', { onClick: () => setIsThemeSelectorOpen(true), className: "flex flex-col items-center justify-center text-[color:var(--text-secondary)] hover:text-[color:var(--text-primary)] transition-colors p-2" },
+                        React.createElement('i', { 'data-lucide': "paintbrush", className: "w-6 h-6" })
+                    )
+                )
+            )
+        );
+        const NavButton = ({ item, currentView, setView, isMobile = false }) => {
+            const { t } = useAppContext();
+            const isActive = (currentView.type === 'home' && item.id === 'home') || (currentView.type === 'exercise' && currentView.exerciseType === item.id);
+            useEffect(() => { if (typeof window.lucide !== 'undefined') { window.lucide.createIcons(); } }, [isActive]);
+            if (isMobile) {
+                return (
+                    React.createElement('button', { onClick: () => setView(item.id === 'home' ? { type: 'home' } : { type: 'exercise', exerciseType: item.id }), className: `flex flex-col items-center justify-center p-2 rounded-lg ${isActive ? 'text-[color:var(--primary-start)]' : 'text-[color:var(--text-secondary)] hover:text-[color:var(--primary-start)]'}` },
+                        React.createElement('i', { 'data-lucide': item.icon, className: "w-6 h-6" }),
+                        React.createElement('span', { className: `text-xs mt-1 ${isActive ? 'font-bold' : ''}` }, t(item.labelKey))
+                    )
+                );
+            }
+            return (
+                React.createElement('button', { onClick: () => setView(item.id === 'home' ? { type: 'home' } : { type: 'exercise', exerciseType: item.id }), className: `transition-all duration-300 rounded-lg flex items-center gap-3 p-3 font-semibold justify-start ${isActive ? "bg-gradient-to-r from-[color:var(--primary-start)] to-[color:var(--primary-end)] text-white shadow-lg scale-105" : "text-[color:var(--text-secondary)] hover:bg-white/5 hover:text-[color:var(--text-primary)]"}` },
+                    React.createElement('i', { 'data-lucide': item.icon, className: "w-5 h-5" }),
+                    React.createElement('span', null, t(item.labelKey))
+                )
+            );
+        };
+        const MainContent = ({ currentView }) => (
+            React.createElement('main', { className: "flex-grow bg-[color:var(--card-bg)] backdrop-blur-xl border border-[color:var(--glass-border)] rounded-2xl p-4 md:p-6 lg:p-8 relative overflow-y-auto pb-20 lg:pb-8" },
+                currentView.type === 'home' && React.createElement(HomeView, { setView: (view) => {} }),
+                currentView.type === 'exercise' && React.createElement(ExerciseView, { exerciseType: currentView.exerciseType })
+            )
+        );
+        
+        const App = () => {
+            const [theme, setThemeState] = useState(() => {
+                try { const savedTheme = localStorage.getItem('theme'); return savedTheme ? THEMES[savedTheme] : THEMES['cyberpunk']; }
+                catch (e) { return THEMES['cyberpunk']; }
+            });
+            const [language, setLanguageState] = useState(() => (localStorage.getItem('language') || 'en'));
+            const [difficulty, setDifficulty] = useState(() => (localStorage.getItem('difficulty') || 'facile'));
+            const [view, setView] = useState({ type: 'home' });
+            const [stats, setStats] = useState(() => {
+                try { const savedStats = localStorage.getItem('stats'); return savedStats ? JSON.parse(savedStats) : { totalScore: 0, exercisesDone: 0, correctAnswers: 0 }; }
+                catch (e) { return { totalScore: 0, exercisesDone: 0, correctAnswers: 0 }; }
+            });
+            const [isThemeSelectorOpen, setIsThemeSelectorOpen] = useState(false);
+            useEffect(() => {
+                const root = document.documentElement;
+                Object.entries(theme.vars).forEach(([key, value]) => root.style.setProperty(key, value));
+                document.body.style.fontFamily = theme.vars['--font-main'];
+                try { localStorage.setItem('theme', theme.id); } catch(e) {}
+            }, [theme]);
+            const t = useCallback((key, ...args) => {
+                const translation = TRANSLATIONS[language]?.[key] || key;
+                return typeof translation === 'function' ? translation(...args) : translation;
+            }, [language]);
+            useEffect(() => { try { localStorage.setItem('language', language); document.title = t('title'); } catch (e) {} }, [language, t]);
+            useEffect(() => { try { localStorage.setItem('difficulty', difficulty); } catch(e) {} }, [difficulty]);
+            useEffect(() => { try { localStorage.setItem('stats', JSON.stringify(stats)); } catch(e) {} }, [stats]);
+            const updateStats = useCallback((isCorrect) => {
+                setStats(prev => ({ ...prev, exercisesDone: prev.exercisesDone + 1, correctAnswers: isCorrect ? prev.correctAnswers + 1 : prev.correctAnswers, totalScore: isCorrect ? prev.totalScore + 10 : prev.totalScore }));
+            }, []);
+            useEffect(() => { document.title = t('title'); }, [t]);
+            const contextValue = { theme, setTheme: setThemeState, language, setLanguage: setLanguageState, difficulty, setDifficulty, stats, updateStats, t };
+            return (
+                React.createElement(AppContext.Provider, { value: contextValue },
+                    React.createElement(DynamicBackground, null),
+                    React.createElement('div', { className: "relative z-10 h-screen p-2 sm:p-4 text-[color:var(--text-primary)]" },
+                        React.createElement('div', { className: "flex flex-col lg:flex-row h-full gap-2 sm:gap-4" },
+                            React.createElement(Sidebar, { currentView: view, setView: setView, setIsThemeSelectorOpen: setIsThemeSelectorOpen }),
+                            React.createElement(MainContent, { currentView: view }),
+                            React.createElement(BottomNav, { currentView: view, setView: setView, setIsThemeSelectorOpen: setIsThemeSelectorOpen })
+                        )
+                    ),
+                    isThemeSelectorOpen && React.createElement(ThemeSelector, { onClose: () => setIsThemeSelectorOpen(false) })
+                )
+            );
+        };
+        // === END: MAIN APP COMPONENT ===
+
+        // === START: RENDER APP ===
+        const rootElement = document.getElementById('root');
+        if (!rootElement) {
+            throw new Error("Could not find root element to mount to");
+        }
+        const root = ReactDOM.createRoot(rootElement);
+        root.render(
+            React.createElement(React.StrictMode, null,
+                React.createElement(App, null)
+            )
+        );
+        // === END: RENDER APP ===
+    </script>
+</body>
+</html>
